@@ -1,4 +1,4 @@
-**| :us: English | :jp: [日本語](./jp.md) |**
+**| :us: English | :jp: [日本語](./jp.md) | :cn: [中文](./zh.md) |**
 # twintail Usage Guide
 The following is a quick guide on how to use twintail.
 
@@ -27,6 +27,60 @@ twintail app-info <path_to_apk>
 ```
 - twintail will print the app version and every app hash it found in that file.
 - If the game has been updated, the values will change, so re-run this command and use the new ones.
+
+## Captcha (app 7.1.1 and newer)
+App version 7.1.1 added an AWS WAF captcha to new account registration (``POST /api/user``).
+``fetch ab``, ``fetch ab-info`` and ``fetch suite`` register a throwaway account, so the first run stops there.
+
+**twintail handles it automatically, no copying urls or tokens around:**
+
+1. The command notices the captcha and starts ``get_waf_token.py`` (the copy in ``tools/`` if present, otherwise the one embedded in the release binary), which opens the captcha page in Edge.
+2. The page usually passes on its own (“正解です / 成功しました”); if a puzzle appears, solve it in that window.
+3. As soon as the helper has a token, twintail retries the request with it and continues.
+
+You will see something like:
+```
+the game requires a captcha to register an account (http 426), opening the captcha page...
+opening the captcha page, solve it in the browser window...
+captcha solved, retrying...
+[2/2] Downloading files...
+```
+
+### Requirements
+The automatic flow only needs Python and a browser on the machine; the ``tools/`` folder is **not** required
+(the release binary carries a copy of the script and writes it to ``%TEMP%\twintail\get_waf_token.py``):
+
+- Python 3 with ``python``, ``python3`` or ``py -3`` on PATH;
+- ``websocket-client``:
+  ```
+  python -m pip install websocket-client
+  ```
+- Edge or Chrome;
+- an interactive desktop session for the first run (no browser window, no automatic captcha).
+
+Without Python it fails loudly (``no python interpreter found``) and falls back to the old behaviour: print the
+captcha url and let you pass ``--waf-token`` yourself.
+
+### Proxies
+The token is bound to the ip that solved the captcha. If your browser needs a proxy (e.g. ``127.0.0.1:7890``) to reach the game,
+pass it to twintail with ``--proxy``; the same proxy is used for the helper and for the requests:
+
+```
+twintail fetch suite --version <app_version> --hash <app_hash> --proxy http://127.0.0.1:7890 suite
+```
+
+### Manual fallback
+- Pass ``--waf-token <token>`` to skip the automatic flow.
+- Set ``TWINTAIL_NO_CAPTCHA_HELPER=1`` to disable the helper; the command then prints the captcha url as before.
+- The helper can also be run by hand:
+  ```
+  python tools/get_waf_token.py --proxy http://127.0.0.1:7890 "<captcha url>"
+  ```
+
+### Only once
+After a successful registration the account is cached in ``%APPDATA%\twintail\account-<server>.json``
+(``$XDG_CONFIG_HOME/twintail/`` on Linux/macOS, ``~/twintail/`` when it is unset). Later runs log in with it and need
+neither ``--waf-token`` nor ``--proxy``. Delete that file to force a fresh registration.
 
 ## Downloading Assets
 

@@ -1,4 +1,4 @@
-**| :us: [English](./en.md) | :jp: 日本語 |**
+**| :us: [English](./en.md) | :jp: 日本語 | :cn: [中文](./zh.md) |**
 # twintail コマンド一覧
 このガイドには、すべてのコマンドの使用方法の詳細が含まれていない場合があります。
 
@@ -9,6 +9,17 @@ twintail --help
 
 ## ``fetch ab``
 ゲームのアセットをダウンロードします。
+
+> **注意:** アプリバージョン 7.1.1 から、新規アカウント登録に AWS WAF のキャプチャが追加されました。
+> ``fetch ab``、``fetch ab-info``、``fetch suite`` は一時アカウントを登録するため、初回は ``tools/get_waf_token.py`` が
+> 自動でキャプチャページを開き（``pip install websocket-client`` が必要）、解けたら自動で再試行します。
+> ブラウザがプロキシ経由でゲームに接続している場合は ``--proxy`` を指定してください（ヘルパーとリクエストで同じプロキシを使います）:
+> ```
+> twintail fetch suite --version <app_version> --hash <app_hash> --proxy http://127.0.0.1:7890 suite
+> ```
+> 登録したアカウントは ``%APPDATA%\twintail``（Linux/macOS は ``$XDG_CONFIG_HOME/twintail``、未設定なら ``~/twintail``）に保存され、
+> 次回以降はトークンもプロキシも不要です。
+> ``--waf-token`` で手動指定するか、``TWINTAIL_NO_CAPTCHA_HELPER=1`` で自動処理を無効にできます。
 
 以下のすべての例では、ゲームのアプリバージョンとアプリハッシュを``--version``と``--hash``で指定する必要があります。
 これらの値は自動取得されません。[``app-info``](#app-info)で``.apk``/``.xapk``ファイルから取得できます。

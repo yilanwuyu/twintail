@@ -1,4 +1,4 @@
-**| :us: [English](./en.md) | :jp: 日本語 |**
+**| :us: [English](./en.md) | :jp: 日本語 | :cn: [中文](./zh.md) |**
 # twintail 使用ガイド
 以下はtwintailの使用方法についての簡単なガイドです。
 
@@ -27,6 +27,60 @@ twintail app-info <apkのパス>
 ```
 - twintailはそのファイル内で見つかったアプリバージョンとすべてのアプリハッシュを表示します。
 - ゲームが更新されると値が変わるため、再度このコマンドを実行し、新しい値を使用してください。
+
+## キャプチャ（アプリ 7.1.1 以降）
+アプリバージョン 7.1.1 から、新規アカウント登録（``POST /api/user``）に AWS WAF のキャプチャが追加されました。
+``fetch ab``、``fetch ab-info``、``fetch suite`` は一時アカウントを登録するため、初回はここで止まります。
+
+**twintail は自動で処理します。URL やトークンを手でコピーする必要はありません:**
+
+1. キャプチャが必要だと検出すると、``get_waf_token.py``（``tools/`` にあればそれを、なければバイナリ内蔵のコピー）を起動して Edge でキャプチャページを開きます。
+2. 多くの場合は自動で成功します（「正解です / 成功しました」）。パズルが出たらそのウィンドウで解いてください。
+3. トークンを取得すると、twintail が自動で付けて再試行し、そのままダウンロードを続けます。
+
+次のような出力になります:
+```
+the game requires a captcha to register an account (http 426), opening the captcha page...
+opening the captcha page, solve it in the browser window...
+captcha solved, retrying...
+[2/2] Downloading files...
+```
+
+### 動作条件
+自動処理は端末上の Python とブラウザだけを使います。``tools/`` ディレクトリは**不要**です
+（リリース版にはスクリプトのコピーが内蔵されており、``%TEMP%\twintail\get_waf_token.py`` に展開されます）:
+
+- Python 3（``python`` / ``python3`` / ``py -3`` のいずれかが PATH にあること）
+- ``websocket-client``:
+  ```
+  python -m pip install websocket-client
+  ```
+- Edge または Chrome
+- 初回実行時にブラウザウィンドウを開けること（GUI のない環境では不可）
+
+Python がない場合は ``no python interpreter found`` と表示され、従来どおりキャプチャ URL を出力して
+``--waf-token`` で手動指定する動作に戻ります。
+
+### プロキシ
+トークンはキャプチャを解いたときの IP に紐づきます。ブラウザがプロキシ（例: ``127.0.0.1:7890``）経由でゲームに接続している場合は、
+``--proxy`` を指定してください。ヘルパーとリクエストの両方で同じプロキシが使われます:
+```
+twintail fetch suite --version <app_version> --hash <app_hash> --proxy http://127.0.0.1:7890 suite
+```
+
+### 手動での実行
+- ``--waf-token <token>`` を渡すと自動処理をスキップします。
+- ``TWINTAIL_NO_CAPTCHA_HELPER=1`` を設定するとヘルパーを起動せず、以前と同じくキャプチャ URL を表示します。
+- ヘルパーを手動で実行することもできます:
+  ```
+  python tools/get_waf_token.py --proxy http://127.0.0.1:7890 "<キャプチャ URL>"
+  ```
+
+### 必要なのは一度だけ
+登録に成功すると、アカウントは ``%APPDATA%\twintail\account-<server>.json``
+（Linux/macOS は ``$XDG_CONFIG_HOME/twintail/``、未設定なら ``~/twintail/``）に保存されます。
+以降はそのアカウントでログインするため、``--waf-token`` も ``--proxy`` も不要です。
+ファイルを削除すると再登録（もう一度キャプチャ）になります。
 
 ## アセットのダウンロード
 

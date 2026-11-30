@@ -1,4 +1,4 @@
-**| :us: English | :jp: [日本語](./jp.md) |**
+**| :us: English | :jp: [日本語](./jp.md) | :cn: [中文](./zh.md) |**
 # twintail Command List
 This guide may not contain usage details for every command.
 
@@ -9,6 +9,17 @@ twintail --help
 
 ## ``fetch ab``
 Downloads the game's assets.
+
+> **Note:** since app version 7.1.1 the game protects new account registration with an AWS WAF captcha.
+> ``fetch ab``, ``fetch ab-info`` and ``fetch suite`` register a throwaway account, so the first run opens the captcha page
+> automatically through ``tools/get_waf_token.py`` (needs ``pip install websocket-client``) and retries once it is solved.
+> Pass ``--proxy`` if the browser needs one to reach the game; the helper and the requests use the same proxy:
+> ```
+> twintail fetch suite --version <app_version> --hash <app_hash> --proxy http://127.0.0.1:7890 suite
+> ```
+> The account is cached in ``%APPDATA%\twintail`` (``$XDG_CONFIG_HOME/twintail`` on Linux/macOS, ``~/twintail`` when it is unset),
+> so later runs log in with it and no longer need a token or a proxy.
+> Use ``--waf-token`` to pass a token yourself, or ``TWINTAIL_NO_CAPTCHA_HELPER=1`` to disable the automatic helper.
 
 Every example below needs the app version and app hash of the game, passed with ``--version`` and ``--hash``.
 They are no longer downloaded for you; you can get both values from an ``.apk``/``.xapk`` file with [``app-info``](#app-info).
