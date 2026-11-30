@@ -21,6 +21,8 @@ pub mod header_name {
     pub const INHERIT_TOKEN: &str = "x-inherit-id-verify-token";
     pub const DATA_VERSION: &str = "x-data-version";
     pub const ASSET_VERSION: &str = "x-asset-version";
+    pub const WAF_TOKEN: &str = "x-aws-waf-token";
+    pub const WAF_ACTION: &str = "x-amzn-waf-action";
 }
 
 // header values
@@ -120,6 +122,22 @@ impl HeadersBuilder {
     pub fn hash(mut self, hash: &str) -> Self {
         match HeaderValue::from_str(hash) {
             Ok(header_value) => self.headers.0.insert(header_name::APP_HASH, header_value),
+            Err(e) => {
+                self.errors.push(Error::InvalidHeaderValue(e));
+                None
+            }
+        };
+        self
+    }
+
+    /// Add an AWS WAF token header.
+    ///
+    /// The game added AWS WAF in app version 7.1.1. Requests that create
+    /// a new account are rejected unless they carry a token that was issued
+    /// after solving the captcha shown by the game.
+    pub fn waf_token(mut self, token: &str) -> Self {
+        match HeaderValue::from_str(token) {
+            Ok(header_value) => self.headers.0.insert(header_name::WAF_TOKEN, header_value),
             Err(e) => {
                 self.errors.push(Error::InvalidHeaderValue(e));
                 None

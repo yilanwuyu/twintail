@@ -5,7 +5,10 @@ use tokio::{
     fs::{File, create_dir_all},
     io::AsyncWriteExt,
 };
-use twintail_common::models::enums::{Platform, Server};
+use twintail_common::models::{
+    OptionalBuilder,
+    enums::{Platform, Server},
+};
 use twintail_core::{config::fetch_config::FetchConfig, fetch::Fetcher};
 
 use crate::{Error, color, strings};
@@ -23,6 +26,15 @@ pub struct AbInfoArgs {
     /// The app hash to get the assetbundle information for
     #[arg(long)]
     pub hash: String,
+
+    /// AWS WAF captcha token, normally handled automatically; set this to reuse a token you already have
+    #[arg(long)]
+    pub waf_token: Option<String>,
+
+    /// Proxy to send requests through, e.g. http://127.0.0.1:7890 (must be the same
+    /// one the browser used to solve the captcha)
+    #[arg(long)]
+    pub proxy: Option<String>,
 
     /// Part of the URL used to download the info from. Uses the most recent if not provided
     #[arg(long)]
@@ -68,6 +80,8 @@ pub async fn abinfo(args: AbInfoArgs) -> Result<(), Error> {
         .server(args.server)
         .hash(args.hash)
         .version(args.version)
+        .map(args.waf_token, |config, token| config.waf_token(token))
+        .map(args.proxy, |config, proxy| config.proxy(proxy))
         .build();
     let (mut fetcher, _) = Fetcher::new(fetch_config).await?;
 

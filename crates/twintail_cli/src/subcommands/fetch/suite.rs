@@ -23,6 +23,15 @@ pub struct SuiteArgs {
     #[arg(long)]
     pub hash: String,
 
+    /// AWS WAF captcha token, normally handled automatically; set this to reuse a token you already have
+    #[arg(long)]
+    pub waf_token: Option<String>,
+
+    /// Proxy to send requests through, e.g. http://127.0.0.1:7890 (must be the same
+    /// one the browser used to solve the captcha)
+    #[arg(long)]
+    pub proxy: Option<String>,
+
     /// The device platform to get the suitemaster files for
     #[arg(short, long, value_enum, default_value_t = Platform::Android)]
     pub platform: Platform,
@@ -115,6 +124,8 @@ pub async fn fetch_suite(args: SuiteArgs) -> Result<(), Error> {
         .pretty_json(!args.compact)
         .hash(args.hash)
         .version(args.version)
+        .map(args.waf_token, |config, token| config.waf_token(token))
+        .map(args.proxy, |config, proxy| config.proxy(proxy))
         .map(args.concurrent, |config, concurrency| {
             config.concurrency(concurrency)
         })

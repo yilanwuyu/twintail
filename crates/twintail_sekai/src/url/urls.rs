@@ -17,6 +17,8 @@ pub mod game {
     pub const SYSTEM: &str = "/api/system";
     pub const INHERIT: &str = "/api/inherit/user";
     pub const USER_SUITE: &str = "/api/suite/user";
+    /// Path of the AWS WAF captcha page served by the Japan server's CloudFront distribution.
+    pub const JAPAN_CAPTCHA_PATH: &str = "5976531ca8df6f0921400589abb9abce";
 }
 
 pub mod assetbundle {

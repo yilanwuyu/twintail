@@ -10,13 +10,15 @@ use tokio::{fs::create_dir_all, sync::watch};
 use tokio_retry::{Retry, strategy::FixedInterval};
 use twintail_common::models::OptionalBuilder;
 use twintail_sekai::{
-    models::{Assetbundle, AssetbundleInfo, UserInherit},
+    models::{Assetbundle, AssetbundleInfo, UserAuthResponse, UserInherit},
     sekai_client::{SekaiClient, SekaiClientBuilder},
     url::UrlProvider,
 };
 
 use crate::{
     Error,
+    account::{self, Account},
+    captcha,
     config::{download_ab_config::DownloadAbConfig, fetch_config::FetchConfig},
     crypto::assetbundle,
     fs::{extract_suitemaster_file, write_file},
@@ -89,6 +91,17 @@ pub struct Fetcher<P: UrlProvider> {
     client: SekaiClient<P>,
 }
 
+/// Whether the captcha helper may be launched automatically.
+///
+/// It is on by default; set `TWINTAIL_NO_CAPTCHA_HELPER=1` to turn it off
+/// (for example on a machine without a browser, where it would just wait).
+fn captcha_helper_enabled() -> bool {
+    !matches!(
+        std::env::var("TWINTAIL_NO_CAPTCHA_HELPER"),
+        Ok(value) if !value.is_empty() && value != "0"
+    )
+}
+
 impl<P: UrlProvider> Fetcher<P> {
     /// Create a new Fetcher using the provided [`crate::config::fetch_config::FetchConfig`]
     pub async fn new(config: FetchConfig<P>) -> Result<(Self, watch::Receiver<FetchState>), Error> {
@@ -102,6 +115,10 @@ impl<P: UrlProvider> Fetcher<P> {
         .map(config.version.clone(), |builder, hash| {
             builder.app_version(hash)
         })
+        .map(config.waf_token.clone(), |builder, token| {
+            builder.waf_token(token)
+        })
+        .map(config.proxy.clone(), |builder, proxy| builder.proxy(proxy))
         .build()
         .await?;
 
@@ -117,6 +134,69 @@ impl<P: UrlProvider> Fetcher<P> {
         ))
     }
 
+    /// Logs in with the account cached for this server, or registers a new one.
+    ///
+    /// Registering requires an AWS WAF captcha token (see [`FetchConfig::waf_token`]),
+    /// logging in does not. Accounts are cached on disk so the captcha only has to
+    /// be solved once per server.
+    async fn login_or_signup(&mut self) -> Result<UserAuthResponse, Error> {
+        let server = self.config.server;
+
+        if let Some(cached) = account::load(server) {
+            match self
+                .client
+                .user_login(cached.user_id, cached.credential.clone())
+                .await
+            {
+                Ok(response) => return Ok(response),
+                Err(_) => account::clear(server),
+            }
+        }
+
+        let signup = match self.client.user_signup().await {
+            Ok(signup) => signup,
+            // Registration is protected by a captcha since app version 7.1.1.
+            // Open the captcha page with the bundled helper so the user does not
+            // have to copy urls and tokens around by hand.
+            Err(twintail_sekai::Error::CaptchaRequired { url, status })
+                if self.config.waf_token.is_none() && captcha_helper_enabled() =>
+            {
+                eprintln!(
+                    "the game requires a captcha to register an account (http {status}), opening the captcha page..."
+                );
+
+                let token = match captcha::solve(&url, self.config.proxy.as_deref()) {
+                    Ok(token) => token,
+                    Err(err) => {
+                        eprintln!("{err}");
+                        eprintln!("solve the captcha manually and pass the token with --waf-token");
+                        return Err(twintail_sekai::Error::CaptchaRequired { url, status }.into());
+                    }
+                };
+
+                self.client.set_waf_token(&token)?;
+                eprintln!("captcha solved, retrying...");
+
+                self.client.user_signup().await?
+            }
+            Err(err) => return Err(err.into()),
+        };
+
+        let user_id = signup.user_registration.user_id;
+        let credential = signup.credential;
+
+        let response = self.client.user_login(user_id, credential.clone()).await?;
+        account::save(
+            server,
+            &Account {
+                user_id,
+                credential,
+            },
+        );
+
+        Ok(response)
+    }
+
     /// Gets assetbundle info from the game server.
     ///
     /// If asset_version or host_hash are not provided, their most recent values will be used.
@@ -126,17 +206,7 @@ impl<P: UrlProvider> Fetcher<P> {
         host_hash: Option<String>,
     ) -> Result<AssetbundleInfo, Error> {
         // get asset hash only if we got the most recent versions of the asset_version & host_hash
-        let asset_hash = {
-            let user_signup = self.client.user_signup().await?;
-            let user_auth_response = self
-                .client
-                .user_login(
-                    user_signup.user_registration.user_id,
-                    user_signup.credential,
-                )
-                .await?;
-            user_auth_response.asset_hash
-        };
+        let asset_hash = self.login_or_signup().await?.asset_hash;
 
         // get the assetbundle host hash
         let host_hash = if let Some(host_hash) = host_hash {
@@ -185,14 +255,7 @@ impl<P: UrlProvider> Fetcher<P> {
         self.state_sender
             .send_replace(FetchState::DownloadSuite(DownloadSuiteState::Communicate));
 
-        let user_signup = self.client.user_signup().await?;
-        let user_login = self
-            .client
-            .user_login(
-                user_signup.user_registration.user_id,
-                user_signup.credential,
-            )
-            .await?;
+        let user_login = self.login_or_signup().await?;
 
         // create download progress bar
         let suitemaster_split_paths = user_login.suite_master_split_path;

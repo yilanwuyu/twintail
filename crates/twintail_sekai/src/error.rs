@@ -33,6 +33,12 @@ pub enum Error {
     #[error("missing app info: {0} must be provided")]
     MissingAppInfo(&'static str),
 
+    #[error(
+        "the game server requires an AWS WAF captcha token to register a new account (added in app version 7.1.1, http {status}).\n\
+         open this url in a browser, solve the captcha, then pass the token with --waf-token:\n{url}"
+    )]
+    CaptchaRequired { url: String, status: u16 },
+
     #[error("multiple errors: {0}")]
     Multi(String),
 }

@@ -6,6 +6,7 @@ use crate::{
         AssetbundleInfo, GameVersion, SystemInfo, UserAuthRequest, UserAuthResponse, UserInherit,
         UserInheritJWT, UserRequest, UserSignup,
     },
+    url::urls,
 };
 use hmac::Hmac;
 use jwt::SignWithKey;
@@ -18,9 +19,9 @@ use twintail_common::{
 };
 
 mod error_string {
-    pub const UPGRADE_REQUIRED: &str =
-        "app version and/or hash are for an older version of the app. use newer values";
     pub const INVALID_HASH_VERSION: &str = "invalid app version and/or hash provided";
+    pub const CAPTCHA_URL_UNAVAILABLE: &str =
+        "(open the game once and solve the captcha, then copy the x-aws-waf-token request header)";
     pub const SET_COOKIE_NOT_FOUND: &str = "set-cookie header not found";
     pub const FORBIDDEN_ASSETBUNDLE_INFO: &str = "invalid or outdated asset version provided";
     pub const INVALID_INHERIT_CREDENTIALS: &str = "could not find any account with the provided transfer id or password. ensure that both values are correct";
@@ -43,20 +44,34 @@ impl<T: UrlProvider> SekaiClient<T> {
     pub async fn new(
         app_hash: String,
         app_version: String,
+        waf_token: Option<String>,
+        proxy: Option<String>,
         aes_config: AesConfig,
         jwt_key: Hmac<Sha256>,
         platform: Platform,
         url_provider: T,
     ) -> Result<Self, Error> {
-        let headers = Headers::builder()?
+        let mut headers = Headers::builder()?
             .version(&app_version)
             .hash(&app_hash)
-            .platform(&platform)
-            .build()?;
+            .platform(&platform);
+
+        if let Some(token) = waf_token.as_deref() {
+            headers = headers.waf_token(token);
+        }
+
+        let headers = headers.build()?;
+
+        let http_client = match proxy {
+            Some(proxy) => Client::builder()
+                .proxy(reqwest::Proxy::all(proxy)?)
+                .build()?,
+            None => Client::new(),
+        };
 
         let mut client = Self {
             headers,
-            client: Client::new(),
+            client: http_client,
             platform,
             app_version,
             app_hash,
@@ -136,6 +151,46 @@ impl<T: UrlProvider> SekaiClient<T> {
         }
     }
 
+    /// Replaces the AWS WAF captcha token header.
+    ///
+    /// Used to retry a request after the captcha was solved.
+    pub fn set_waf_token(&mut self, token: &str) -> Result<(), Error> {
+        self.headers.insert_str(header_name::WAF_TOKEN, token)?;
+        Ok(())
+    }
+
+    /// Builds a browser-openable URL for the AWS WAF captcha page.
+    ///
+    /// The captcha page lives on the same CloudFront distribution as the game API,
+    /// so it needs the signed cookie that was obtained from the signature endpoint.
+    /// CloudFront accepts the same policy/signature/key pair as query parameters,
+    /// which lets us hand the page to a normal browser (no cookie jar required).
+    ///
+    /// Returns `None` for servers that do not use signed CloudFront cookies (Global).
+    pub fn captcha_url(&self) -> Option<String> {
+        let cookie = self.headers.0.get(header_name::COOKIE)?.to_str().ok()?;
+        let cookie_value = |name: &str| -> Option<&str> {
+            cookie
+                .split(';')
+                .find_map(|pair| pair.trim().strip_prefix(name))
+        };
+
+        let policy = cookie_value("CloudFront-Policy=")?;
+        let signature = cookie_value("CloudFront-Signature=")?;
+        let key_pair_id = cookie_value("CloudFront-Key-Pair-Id=")?;
+
+        let host = self
+            .url_provider
+            .system()
+            .strip_suffix(urls::game::SYSTEM)?
+            .to_string();
+
+        Some(format!(
+            "{host}/{path}?lang=ja-JP&Policy={policy}&Signature={signature}&Key-Pair-Id={key_pair_id}",
+            path = urls::game::JAPAN_CAPTCHA_PATH,
+        ))
+    }
+
     /// Performs a request to [`constants::url::sekai::USER`].
     ///
     /// This endpoint will sign up for a new account, returning the account's default data
@@ -143,6 +198,10 @@ impl<T: UrlProvider> SekaiClient<T> {
     ///
     /// This function will return a portion of this response; the user_registration info
     /// and the credential.
+    ///
+    /// Since app version 7.1.1 this endpoint is protected by AWS WAF: requests without a
+    /// captcha token are answered with `426 Upgrade Required` (or `405` plus
+    /// `x-amzn-waf-action: captcha` once a token was supplied but rejected).
     pub async fn user_signup(&self) -> Result<UserSignup, Error> {
         let request_body = aes_msgpack::into_vec(
             &UserRequest {
@@ -165,8 +224,15 @@ impl<T: UrlProvider> SekaiClient<T> {
                 Ok(aes_msgpack::from_slice(&bytes, &self.aes_config)?)
             }
             Err(err) => match err.status() {
-                Some(StatusCode::UPGRADE_REQUIRED) => {
-                    Err(Error::InvalidRequest(error_string::UPGRADE_REQUIRED.into()))
+                // The WAF answers with 426 when no token was sent at all, and with
+                // 405 + x-amzn-waf-action: captcha when the token was rejected.
+                Some(StatusCode::UPGRADE_REQUIRED) | Some(StatusCode::METHOD_NOT_ALLOWED) => {
+                    Err(Error::CaptchaRequired {
+                        url: self
+                            .captcha_url()
+                            .unwrap_or_else(|| error_string::CAPTCHA_URL_UNAVAILABLE.into()),
+                        status: err.status().map(|status| status.as_u16()).unwrap_or(0),
+                    })
                 }
                 _ => Err(Error::InvalidRequest(err.to_string())),
             },
@@ -430,6 +496,8 @@ pub struct SekaiClientBuilder<T: UrlProvider> {
     aes_config: AesConfig,
     app_hash: Option<String>,
     app_version: Option<String>,
+    waf_token: Option<String>,
+    proxy: Option<String>,
     jwt_key: Hmac<Sha256>,
     platform: Platform,
     url_provider: T,
@@ -449,10 +517,30 @@ impl<T: UrlProvider> SekaiClientBuilder<T> {
             aes_config,
             app_hash: None,
             app_version: None,
+            waf_token: None,
+            proxy: None,
             jwt_key,
             platform,
             url_provider,
         }
+    }
+
+    /// Set the AWS WAF captcha token that will be sent with requests.
+    ///
+    /// Only needed when a command has to register a new account; tokens can be
+    /// obtained by solving the captcha shown by the game (see [`SekaiClient::captcha_url`]).
+    pub fn waf_token(mut self, token: String) -> Self {
+        self.waf_token = Some(token);
+        self
+    }
+
+    /// Set the proxy that every request should go through, e.g. `http://127.0.0.1:7890`.
+    ///
+    /// The AWS WAF captcha token is bound to the ip that solved it, so the
+    /// browser and twintail have to use the same connection.
+    pub fn proxy(mut self, proxy: String) -> Self {
+        self.proxy = Some(proxy);
+        self
     }
 
     /// Set the SekaiClient's app hash
@@ -485,6 +573,8 @@ impl<T: UrlProvider> SekaiClientBuilder<T> {
         SekaiClient::new(
             app_hash,
             app_version,
+            self.waf_token,
+            self.proxy,
             self.aes_config,
             self.jwt_key,
             self.platform,
@@ -516,6 +606,8 @@ mod tests {
         SekaiClient::new(
             "3.9".to_string(),
             "393939".to_string(),
+            None,
+            None,
             get_aes_config(),
             get_jwt_key(),
             Platform::Android,

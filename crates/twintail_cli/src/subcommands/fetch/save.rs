@@ -1,7 +1,7 @@
 use clap::Args;
 use std::io::{Write, stdin, stdout};
 use tokio::{sync::watch::Receiver, time::Instant};
-use twintail_common::models::enums::Server;
+use twintail_common::models::{OptionalBuilder, enums::Server};
 use twintail_core::{
     config::fetch_config::FetchConfig,
     fetch::{FetchState, Fetcher, GetUserInheritState, WriteUserSaveDataState},
@@ -18,6 +18,15 @@ pub struct SaveArgs {
     /// The current hash of the app where the target account is located
     #[arg(long)]
     pub hash: String,
+
+    /// AWS WAF captcha token, normally handled automatically; set this to reuse a token you already have
+    #[arg(long)]
+    pub waf_token: Option<String>,
+
+    /// Proxy to send requests through, e.g. http://127.0.0.1:7890 (must be the same
+    /// one the browser used to solve the captcha)
+    #[arg(long)]
+    pub proxy: Option<String>,
 
     /// The inherit ID that the game generated for you when initiating the account transfer
     #[arg(long)]
@@ -114,6 +123,8 @@ pub async fn fetch_save(args: SaveArgs) -> Result<(), Error> {
         .pretty_json(!args.compact)
         .hash(args.hash)
         .version(args.version)
+        .map(args.waf_token, |config, token| config.waf_token(token))
+        .map(args.proxy, |config, proxy| config.proxy(proxy))
         .build();
     let (mut fetcher, state_recv) = Fetcher::new(fetch_config).await?;
 

@@ -46,8 +46,10 @@ pub async fn run() -> Result<(), clap::Error> {
 
     // print error if result is an error
     if let Err(err) = command_result {
-        println!(
-            "{}{}{}",
+        // the newline is printed before the color is reset so that a url at the
+        // end of the message stays copyable
+        print!(
+            "{}{}\n{}",
             color::ERROR.render_fg(),
             err,
             color::TEXT.render_fg()

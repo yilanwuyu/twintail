@@ -4,7 +4,7 @@ pub mod global_provider;
 pub mod japan_provider;
 pub mod server_provider;
 
-mod urls;
+pub(crate) mod urls;
 
 #[cfg(test)]
 pub mod test_provider;

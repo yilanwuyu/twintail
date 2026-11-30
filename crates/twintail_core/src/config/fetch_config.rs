@@ -26,12 +26,17 @@ pub struct FetchConfig<P: UrlProvider> {
     pub concurrency: usize,
     pub recursive: bool,
     pub platform: Platform,
+    pub server: Server,
     pub retry: usize,
     pub decrypt: bool,
     pub url_provider: P,
     pub pretty_json: bool,
     pub version: Option<String>,
     pub hash: Option<String>,
+    /// AWS WAF captcha token (`x-aws-waf-token`), required to register a new account.
+    pub waf_token: Option<String>,
+    /// Proxy that requests are sent through, e.g. `http://127.0.0.1:7890`.
+    pub proxy: Option<String>,
 }
 
 impl FetchConfig<ServerUrlProvider> {
@@ -58,11 +63,14 @@ impl<P: UrlProvider> FetchConfig<P> {
             concurrency: available_parallelism(),
             recursive: DEFAULT_RECURSIVE,
             platform: DEFAULT_PLATFORM,
+            server: DEFAULT_SERVER,
             retry: DEFAULT_RETRY,
             decrypt: DEFAULT_DECRYPT,
             pretty_json: false,
             version: None,
             hash: None,
+            waf_token: None,
+            proxy: None,
         }
     }
 }
@@ -89,9 +97,12 @@ impl FetchConfigBuilder<ServerUrlProvider> {
     ///
     /// By default this will be the Japan server.
     pub fn server(self, server: Server) -> FetchConfigBuilder<ServerUrlProvider> {
-        self.aes(server.get_aes_config())
+        let mut builder = self
+            .aes(server.get_aes_config())
             .jwt(server.get_jwt_key())
-            .url_provider(ServerUrlProvider::from(server))
+            .url_provider(ServerUrlProvider::from(server));
+        builder.config.server = server;
+        builder
     }
 }
 
@@ -143,6 +154,24 @@ impl<P: UrlProvider> FetchConfigBuilder<P> {
     /// This field is required and has no default value.
     pub fn hash(mut self, hash: String) -> Self {
         self.config.hash = Some(hash);
+        self
+    }
+
+    /// Sets the AWS WAF captcha token that will be sent to the game server.
+    ///
+    /// This is only needed when a new account has to be registered, which the
+    /// game has protected with a captcha since app version 7.1.1.
+    pub fn waf_token(mut self, token: String) -> Self {
+        self.config.waf_token = Some(token);
+        self
+    }
+
+    /// Sets the proxy that every request should go through.
+    ///
+    /// The AWS WAF captcha token is bound to the ip that solved it, so twintail
+    /// has to use the same connection as the browser that solved the captcha.
+    pub fn proxy(mut self, proxy: String) -> Self {
+        self.config.proxy = Some(proxy);
         self
     }
 

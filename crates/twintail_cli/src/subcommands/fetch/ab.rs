@@ -32,6 +32,15 @@ pub struct AbArgs {
     #[arg(long)]
     pub hash: String,
 
+    /// AWS WAF captcha token, normally handled automatically; set this to reuse a token you already have
+    #[arg(long)]
+    pub waf_token: Option<String>,
+
+    /// Proxy to send requests through, e.g. http://127.0.0.1:7890 (must be the same
+    /// one the browser used to solve the captcha)
+    #[arg(long)]
+    pub proxy: Option<String>,
+
     /// Part of the URL used to download the assetbundles from. Uses the most recent if not provided
     #[arg(long)]
     pub host_hash: Option<String>,
@@ -182,6 +191,8 @@ pub async fn fetch_ab(args: AbArgs) -> Result<(), Error> {
         .decrypt(!args.encrypt)
         .hash(args.hash)
         .version(args.version)
+        .map(args.waf_token, |config, token| config.waf_token(token))
+        .map(args.proxy, |config, proxy| config.proxy(proxy))
         .map(args.concurrent, |config, concurrency| {
             config.concurrency(concurrency)
         })
